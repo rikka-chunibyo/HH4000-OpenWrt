@@ -1,0 +1,41 @@
+{
+  "luci-hh-firmware": {
+    "description": "Install HH4000 root firmware images",
+    "read": {
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      },
+      "file": {
+        "/usr/sbin/hh-firmware-update status": [
+          "exec"
+        ]
+      }
+    },
+    "write": {
+      "cgi-io": [
+        "upload"
+      ],
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      },
+      "file": {
+        "/tmp/hh-firmware-upload.bin": [
+          "write"
+        ],
+        "/usr/sbin/hh-firmware-update stage": [
+          "exec"
+        ],
+        "/usr/sbin/hh-firmware-update trial": [
+          "exec"
+        ],
+        "/usr/sbin/hh-firmware-update confirm": [
+          "exec"
+        ]
+      }
+    }
+  }
+}

@@ -52,18 +52,23 @@ for i in range(1,len(parts)):
 (R/'etc/config/wireless').write_text('config wifi-device'.join(parts))
 
 shutil.copy2(S/'system-init',R/'init')
+firmware_data = R/'usr/share/hh-firmware'
+firmware_data.mkdir(parents=True, exist_ok=True)
+shutil.copy2(S/'managed-platform-paths.txt', firmware_data/'managed-paths')
 if (P/'src/openwrt-hh4000/files/sbin/fw3').exists():
  subprocess.run(['python3',str(P/'tools/prepare_firewall_metadata.py'),str(R)],check=True)
  subprocess.run(['python3',str(P/'tools/prepare_security_metadata.py'),str(R)],check=True)
 for identity in list((R/'etc/dropbear').glob('*_host_key'))+[R/'etc/uhttpd.crt',R/'etc/uhttpd.key']:
  if identity.exists() or identity.is_symlink():identity.unlink()
 (R/'etc/hh-factory-reset-capable').write_text('HH4000_FACTORY_RESET_V1\n')
+cfg=json.loads((P/'work/display/live/build-settings.json').read_text())
+subprocess.run([cfg['compiler'],*cfg['base_arguments'],'-D_TIME_BITS=32','-D_FILE_OFFSET_BITS=32',
+                '-std=gnu11','-Wall','-Wextra','-Werror',str(S/'same-file.c'),*cfg['tail_arguments'],'-o',str(R/'rescue/hh-same-file')],check=True)
 for f in [S/'bootstrap-init',S/'system-init']:subprocess.run(['sh','-n',str(f)],check=True)
 subprocess.run(['mksquashfs',str(R),str(O/'root.squashfs'),'-noappend','-all-root','-no-xattrs','-comp','xz','-b','131072','-processors','2','-no-progress'],check=True)
 for name in ['rescue','lib','dev','proc','sys','tmp','rom','overlay','newroot']:(B/name).mkdir(parents=True,exist_ok=True)
-shutil.copy2(S/'reset-data.sh',B/'rescue/reset-data.sh');shutil.copy2(S/'bootstrap-init',B/'init');shutil.copy2(R/'rescue/busybox',B/'rescue/busybox');shutil.copy2(R/'rescue/hard_watchdog.ko',B/'rescue/hard_watchdog.ko')
+shutil.copy2(S/'reset-data.sh',B/'rescue/reset-data.sh');shutil.copy2(S/'bootstrap-init',B/'init');shutil.copy2(R/'rescue/busybox',B/'rescue/busybox');shutil.copy2(R/'rescue/hard_watchdog.ko',B/'rescue/hard_watchdog.ko');shutil.copy2(R/'rescue/hh-same-file',B/'rescue/hh-same-file')
 for name in ['ld-linux.so.3','libcrypt.so.1','libm.so.6','libresolv.so.2','libc.so.6']:shutil.copy2(R/'lib'/name,B/'lib'/name)
-cfg=json.loads((P/'work/display/live/build-settings.json').read_text())
 subprocess.run([cfg['compiler'],*cfg['base_arguments'],'-std=gnu11','-Wall','-Wextra','-Werror',str(S/'loop-root.c'),*cfg['tail_arguments'],'-o',str(B/'rescue/loop-root')],check=True)
 def archive(name,embedded):
  root=B/'root.squashfs'
@@ -74,6 +79,9 @@ def archive(name,embedded):
  path=O/(name+'.cpio.gz');path.write_bytes(gzip.compress(data,mtime=0))
  subprocess.run(['mkimage','-A','arm64','-O','linux','-T','ramdisk','-C','gzip','-n','HH4000 '+name,'-d',str(path),str(O/(name+'.uImage'))],check=True)
 archive('bootstrap',False);archive('ramtest',True)
+root_image = (O/'root.squashfs').read_bytes()
+header = f'HH4000-ROOT-1 4.1.52-5.02L.07 {len(root_image)} {hashlib.sha256(root_image).hexdigest()}\n'
+(O/'firmware.hh4000').write_bytes(header.encode('ascii').ljust(512, bytes(1)) + root_image)
 assert (O/'ramtest.uImage').stat().st_size<0x1000000
-m={'files':{n:{'bytes':(O/n).stat().st_size,'sha256':hashlib.sha256((O/n).read_bytes()).hexdigest(),'sha1':hashlib.sha1((O/n).read_bytes()).hexdigest()} for n in ['root.squashfs','bootstrap.uImage','ramtest.uImage']},'writes_router_flash':False}
+m={'files':{n:{'bytes':(O/n).stat().st_size,'sha256':hashlib.sha256((O/n).read_bytes()).hexdigest(),'sha1':hashlib.sha1((O/n).read_bytes()).hexdigest()} for n in ['root.squashfs','bootstrap.uImage','ramtest.uImage','firmware.hh4000']},'writes_router_flash':False}
 (O/'manifest.json').write_text(json.dumps(m,indent=2)+'\n');print(json.dumps(m,indent=2))

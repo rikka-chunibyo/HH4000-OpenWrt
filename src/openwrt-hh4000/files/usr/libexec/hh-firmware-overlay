@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copied platform files can be dropped when their active lower equivalents
+# already have identical contents. Call the remove pass before mounting overlayfs.
+
+hh_check_platform_copies() {
+ local action="$1" upper=/overlay/upper lower=/rom name copy original parent
+ /rescue/hh-same-file "$upper" || return 1
+ [ -r "$lower/usr/share/hh-firmware/managed-paths" ] || return 1
+ # The mounted root must own the boot entry point and update controller.
+ for name in init usr/sbin/hh-firmware-update; do
+  [ ! -e "$upper/$name" ] && [ ! -L "$upper/$name" ] || return 1
+ done
+
+ while IFS= read -r name; do
+  case "$name" in ''|\#*) continue;; esac
+  case "/$name/" in *//* | */../* | */./*) return 1;; esac
+  case "$name" in /*|*[!A-Za-z0-9_./+-]*) return 1;; esac
+  parent="${name%/*}"
+  while [ "$parent" != "$name" ]; do
+   if [ -e "$upper/$parent" ] || [ -L "$upper/$parent" ]; then
+    /rescue/hh-same-file "$upper/$parent" || return 1
+   fi
+   case "$parent" in */*) parent="${parent%/*}";; *) break;; esac
+  done
+  copy="$upper/$name"
+  original="$lower/$name"
+  [ -e "$copy" ] || [ -L "$copy" ] || continue
+  /rescue/hh-same-file "$copy" "$original" || return 1
+  if [ "$action" = remove ]; then
+   "$BB" rm "$copy" || return 1
+  fi
+ done <"$lower/usr/share/hh-firmware/managed-paths"
+}

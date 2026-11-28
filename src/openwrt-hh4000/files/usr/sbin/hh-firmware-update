@@ -1,0 +1,163 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+umask 077
+BB=/rescue/busybox
+DATA=/overlay/.hh-firmware-update
+UPLOAD=/tmp/hh-firmware-upload.bin
+TRIAL=/tmp/hh-firmware-trial
+PENDING=$DATA/pending
+DIGEST=$DATA/sha256
+LOCK=/tmp/hh-firmware-update-lock
+ABI=4.1.52-5.02L.07
+MAX_BYTES=25165824
+HEADER_BYTES=512
+work=
+
+fail() { echo "$*" >&2; exit 1; }
+
+cleanup() {
+ if [ -n "$work" ]; then
+  rm -f "$work/image" "$work/header"
+  rmdir "$work"
+ fi
+ rmdir "$LOCK"
+}
+
+volume() {
+ local path
+ for path in /sys/class/ubi/ubi0_[0-9]*; do
+  [ -r "$path/name" ] || continue
+  if [ "$(cat "$path/name")" = "$1" ]; then
+   printf '%s\n' "${path##*/}"
+   return 0
+  fi
+ done
+ return 1
+}
+
+supported() {
+ [ "$(cat /tmp/hh-firmware-slot-abi 2>/dev/null)" = HH4000-ROOT-1 ] &&
+  [ "$(cat /tmp/hh-storage-mode 2>/dev/null)" = persistent ] &&
+  [ "$(uname -r)" = "$ABI" ] &&
+  [ "$(tr -d '\000' </proc/device-tree/compatible)" = brcm,brcm-v8A ] &&
+  [ "$(cat /sys/class/ubi/ubi0/mtd_num)" = 3 ] &&
+  [ "$(cat /sys/class/ubi/ubi2/mtd_num)" = 4 ] &&
+  [ "$(cat /sys/class/ubi/ubi2_0/name)" = owrt-data ] &&
+  grep -q '^ubi2:owrt-data /overlay ubifs rw' /proc/mounts &&
+  [ ! -L "$DATA" ] && [ ! -e /overlay/.hh-factory-reset-v1 ]
+}
+
+check_trial() {
+ local kind path boot_device
+ kind="$(volume owrt-root-next)" || fail 'No staged root volume.'
+ [ "$(cat "/sys/class/ubi/$kind/type")" = static ] || fail 'Unexpected staged volume type.'
+ [ -f "$DIGEST" ] && [ ! -L "$DIGEST" ] || fail 'Missing staged image digest.'
+ [ "$(sha256sum "/dev/$kind" | cut -d ' ' -f1)" = "$(cat "$DIGEST")" ] ||
+  fail 'The staged root volume failed verification.'
+ if [ -f "$TRIAL" ]; then
+  boot_device="$(cat "$TRIAL")"
+  case "$boot_device" in /dev/mtdblock[0-9]*) ;; *) fail 'Invalid trial device.';; esac
+  path="/sys/class/mtd/mtd${boot_device##*mtdblock}"
+  [ "$(cat "$path/name")" = owrt-root-next ] &&
+   [ "$(awk '$2=="/rom" {print $1}' /proc/mounts)" = "$boot_device" ] ||
+   fail 'The staged image is not the running root.'
+ fi
+}
+
+check_overlay() {
+ . /rom/usr/libexec/hh-firmware-overlay
+ hh_check_platform_copies check || fail 'Managed files on the NAND overlay differ from the current image. Use the maintenance update procedure.'
+}
+
+stage() {
+ local magic abi bytes sum extra length required free block old volume_id
+ [ ! -e "$PENDING" ] && [ ! -e "$TRIAL" ] || fail 'A trial is already scheduled or running.'
+ [ -f "$UPLOAD" ] && [ ! -L "$UPLOAD" ] || fail 'Upload a firmware file first.'
+ length=$(wc -c <"$UPLOAD")
+ [ "$length" -gt "$HEADER_BYTES" ] && [ "$length" -le "$((MAX_BYTES + HEADER_BYTES))" ] ||
+  fail 'Firmware file size is out of range.'
+ work=$(mktemp -d /tmp/hh-firmware.XXXXXX)
+ dd if="$UPLOAD" of="$work/header" bs="$HEADER_BYTES" count=1 2>/dev/null
+ read -r magic abi bytes sum extra <"$work/header" || fail 'Invalid firmware header.'
+ [ "$magic" = HH4000-ROOT-1 ] && [ "$abi" = "$ABI" ] && [ -z "$extra" ] ||
+  fail 'Unsupported firmware format or kernel ABI.'
+ case "$bytes" in ''|*[!0-9]*) fail 'Invalid firmware length.';; esac
+ case "$sum" in ''|*[!0-9a-f]*) fail 'Invalid firmware digest.';; esac
+ [ "${#bytes}" -le 8 ] && [ "$bytes" = "$((length - HEADER_BYTES))" ] &&
+  [ "${#sum}" = 64 ] || fail 'Firmware header does not match the file.'
+ dd if="$UPLOAD" of="$work/image" bs="$HEADER_BYTES" skip=1 2>/dev/null
+ [ "$(wc -c <"$work/image")" = "$bytes" ] &&
+  [ "$(head -c 4 "$work/image")" = hsqs ] &&
+  [ "$(sha256sum "$work/image" | cut -d ' ' -f1)" = "$sum" ] ||
+  fail 'Invalid or incomplete SquashFS image.'
+ check_overlay
+ volume owrt-root >/dev/null || fail 'Active firmware slot is missing.'
+ block="$(cat /sys/class/ubi/ubi0/eraseblock_size)"
+ free="$(cat /sys/class/ubi/ubi0/avail_eraseblocks)"
+ for old in owrt-root-next owrt-root-prev; do
+  if volume_id=$(volume "$old"); then
+   [ "$(cat "/sys/class/ubi/$volume_id/type")" = static ] || fail 'Unexpected spare volume type.'
+   free=$((free + $(cat "/sys/class/ubi/$volume_id/reserved_ebs")))
+  fi
+ done
+ required=$(((bytes + block - 1) / block))
+ [ "$required" -le "$free" ] || fail 'Insufficient free NAND space for the staged image.'
+
+ rm -f "$DIGEST"
+ for old in owrt-root-next owrt-root-prev; do
+  if volume "$old" >/dev/null; then "$BB" ubirmvol /dev/ubi0 -N "$old"; fi
+ done
+ "$BB" ubimkvol /dev/ubi0 -N owrt-root-next -s "$bytes" -t static
+ volume_id=$(volume owrt-root-next) || fail 'The kernel did not create the staged slot.'
+ "$BB" ubiupdatevol "/dev/$volume_id" "$work/image"
+ [ "$(sha256sum "/dev/$volume_id" | cut -d ' ' -f1)" = "$sum" ] || fail 'Firmware readback failed.'
+ printf '%s\n' "$sum" >"$DATA/sha256.new"
+ mv -f "$DATA/sha256.new" "$DIGEST"
+ sync
+ rm -f "$UPLOAD"
+ printf 'Staged %s\n' "$sum"
+}
+
+reboot_soon() {
+ sync
+ ( "$BB" sleep 2; "$BB" reboot -f ) </dev/null >/dev/null 2>&1 &
+}
+
+[ "$#" = 1 ] || fail 'Usage: hh-firmware-update {status|stage|trial|confirm}'
+if [ "$1" = status ]; then
+ if ! supported; then echo unavailable
+ elif [ -f "$TRIAL" ]; then echo trial
+ elif [ -f "$PENDING" ]; then echo pending
+ elif [ -f "$DIGEST" ]; then echo staged
+ else echo idle
+ fi
+ [ ! -f "$DIGEST" ] || cat "$DIGEST"
+ exit 0
+fi
+supported || fail 'This installation needs the HH4000 firmware trial bootstrap.'
+mkdir "$LOCK" || fail 'A firmware operation is already running.'
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -p "$DATA"
+case "$1" in
+ stage) stage;;
+ trial)
+  [ ! -e "$PENDING" ] && [ ! -e "$TRIAL" ] || fail 'A trial is already scheduled or running.'
+  check_trial
+  check_overlay
+  printf 'try\n' >"$DATA/pending.new"
+  mv -f "$DATA/pending.new" "$PENDING"
+  reboot_soon
+ ;;
+ confirm)
+  [ -f "$TRIAL" ] || fail 'A trial image must be running before confirmation.'
+  [ ! -e "$PENDING" ] || fail 'Unexpected second trial request.'
+  if volume owrt-root-prev >/dev/null; then fail 'Unexpected previous volume.'; fi
+  check_trial
+  "$BB" ubirename /dev/ubi0 owrt-root owrt-root-prev owrt-root-next owrt-root
+  rm -f "$TRIAL" "$DIGEST"
+  sync
+ ;;
+ *) fail 'Unknown firmware operation.';;
+esac

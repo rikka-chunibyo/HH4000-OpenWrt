@@ -2,6 +2,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 BB=/rescue/busybox
+if [ -f /tmp/hh-firmware-trial ]; then
+ (
+  "$BB" sleep 180
+  if [ -f /tmp/hh-firmware-trial ]; then
+   echo HH_BOOT_TRIAL_TIMEOUT
+   "$BB" sync
+   "$BB" reboot -f
+  fi
+ ) </dev/null &
+fi
 if [ -w /proc/watchdog/info ]; then
  (
   while :; do printf 'U\n' >/proc/watchdog/info || exit 1; "$BB" sleep 5; done

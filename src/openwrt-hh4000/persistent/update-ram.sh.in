@@ -22,9 +22,14 @@ case "${1:---preflight}" in --preflight|--install) action=${1:---preflight};; *)
 [ "$(tr -d '\000' </proc/device-tree/compatible)" = brcm,brcm-v8A ] || fail device-tree
 "$BB" grep -q '^/dev/loop0 /rom squashfs ro' /proc/mounts || fail root-not-embedded
 [ "$(cat /sys/class/ubi/ubi0/mtd_num)" = 3 ] || fail firmware-mapping
-[ "$(cat /sys/class/ubi/ubi0_6/name)" = owrt-root ] || fail root-volume
+root_volume=
+for candidate in /sys/class/ubi/ubi0_[0-9]*; do
+ [ -r "$candidate/name" ] || continue
+ if [ "$(cat "$candidate/name")" = owrt-root ]; then root_volume=${candidate##*/}; break; fi
+done
+[ -n "$root_volume" ] || fail root-volume
 [ "$(cat /sys/class/ubi/ubi0_8/name)" = owrt-init ] || fail bootstrap-volume
-for device in /dev/ubi0_6 /dev/ubi0_8; do
+for device in "/dev/$root_volume" /dev/ubi0_8; do
  ! "$BB" grep -q "^$device " /proc/mounts || fail firmware-mounted
 done
 mkdir "$LOCK" || fail updater-already-running
@@ -35,7 +40,7 @@ check_hash "$D/bootstrap.uImage" @INIT_HASH@
 [ "$(wc -c <"$D/root.squashfs")" = @ROOT_BYTES@ ] || fail root-size
 [ "$(wc -c <"$D/bootstrap.uImage")" = @INIT_BYTES@ ] || fail bootstrap-size
 @PLATFORM_CHECKS@
-root_cap=$(($(cat /sys/class/ubi/ubi0_6/reserved_ebs) * $(cat /sys/class/ubi/ubi0/eraseblock_size)))
+root_cap=$(($(cat /sys/class/ubi/$root_volume/reserved_ebs) * $(cat /sys/class/ubi/ubi0/eraseblock_size)))
 init_cap=$(($(cat /sys/class/ubi/ubi0_8/reserved_ebs) * $(cat /sys/class/ubi/ubi0/eraseblock_size)))
 [ @ROOT_BYTES@ -le "$root_cap" ] && [ @INIT_BYTES@ -le "$init_cap" ] || fail volume-capacity
 if [ ! -r /sys/class/ubi/ubi1/mtd_num ]; then "$BB" ubiattach /dev/ubi_ctrl -m 2 -d 1; fi
@@ -64,16 +69,16 @@ cat >"$LOCK/managed-paths" <<'HH_MANAGED_PATHS'
 @MANAGED_PATHS@
 HH_MANAGED_PATHS
 while IFS= read -r n; do parent_check "$n"; done <"$LOCK/managed-paths"
-oldroot=$(sha256sum /dev/ubi0_6 | cut -d ' ' -f1)
+oldroot=$(sha256sum "/dev/$root_volume" | cut -d ' ' -f1)
 oldinit=$(sha256sum /dev/ubi0_8 | cut -d ' ' -f1)
-need_kb=$(( ($(cat /sys/class/ubi/ubi0_6/data_bytes) + $(cat /sys/class/ubi/ubi0_8/data_bytes)) / 1024 + 16384 ))
+need_kb=$(( ($(cat /sys/class/ubi/$root_volume/data_bytes) + $(cat /sys/class/ubi/ubi0_8/data_bytes)) / 1024 + 16384 ))
 free_kb=$(df -Pk "$DATA" | awk 'END {print $4}')
 [ "$free_kb" -gt "$need_kb" ] || fail insufficient-backup-space
 [ ! -L "$DATA/.hh-updates" ] || fail backup-symlink
 mkdir -p "$DATA/.hh-updates"
 B=$DATA/.hh-updates/$(date -u +%Y%m%dT%H%M%S)-$$
 mkdir -m 700 "$B"
-cat /dev/ubi0_6 >"$B/root.squashfs"
+cat "/dev/$root_volume" >"$B/root.squashfs"
 cat /dev/ubi0_8 >"$B/bootstrap.uImage"
 check_hash "$B/root.squashfs" "$oldroot"
 check_hash "$B/bootstrap.uImage" "$oldinit"
@@ -92,8 +97,8 @@ sync
 echo "HH_UPDATE_BACKUP=$B"
 echo HH_UPDATE_PREFLIGHT_OK
 [ "$action" = --install ] || exit 0
-if [ "$oldroot" != @ROOT_HASH@ ]; then "$BB" ubiupdatevol /dev/ubi0_6 "$D/root.squashfs"; fi
-check_hash /dev/ubi0_6 @ROOT_HASH@
+if [ "$oldroot" != @ROOT_HASH@ ]; then "$BB" ubiupdatevol "/dev/$root_volume" "$D/root.squashfs"; fi
+check_hash "/dev/$root_volume" @ROOT_HASH@
 if [ "$oldinit" != @INIT_HASH@ ]; then "$BB" ubiupdatevol /dev/ubi0_8 "$D/bootstrap.uImage"; fi
 check_hash /dev/ubi0_8 @INIT_HASH@
 refresh_file() {

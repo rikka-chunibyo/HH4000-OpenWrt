@@ -13,7 +13,7 @@ are refreshed in its upper directory; these are extracted from the same
 SquashFS being installed. Configuration, SSH keys, calibration, optional
 packages, package metadata, and user panel programs are outside that list.
 Edits to managed platform code are replaced, with their old upper files
-saved in the backup. This does not perform a package-version migration.
+saved in the backup. Package versions are preserved as installed.
 Use this workflow for the current board/kernel/storage layout, rather than
 treating it as a generic OpenWrt target sysupgrade image.
 
@@ -175,7 +175,7 @@ attempts are retained as evidence, not presented as successful tests.
 
 ## Validation
 
-`python3 tools/test_hh_firmware_update.py` runs meaningful negative checks
+`python3 tools/test_hh_firmware_update.py work/hh-update-stage` runs meaningful negative checks
 and executes a translated copy of the generated shell script against a
 disposable filesystem with mount/UBI-write shims. It verifies corrupt
 payload/CRC/script rejection, protected/duplicate paths, no firmware writes
@@ -195,3 +195,31 @@ added after hardware preflight and exercised by the disposable-storage
 tests. All non-script `/etc` paths are rejected by preparation. The actual
 firmware installation path was exercised only against disposable storage,
 not the router's NAND volumes.
+
+## Root-image uploads
+
+Images built with the trial bootstrap include a `firmware.hh4000`
+artifact and add **HH4000 Firmware** in LuCI's System menu. Install this
+bootstrap once using the maintenance procedure above. Upload a trusted
+locally built artifact and select **Reboot and try staged firmware**.
+After LuCI comes back, select **Keep running firmware** within three
+minutes of boot. A reboot before confirmation returns to the old root.
+
+The equivalent SSH interface accepts the artifact at
+`/tmp/hh-firmware-upload.bin`. Use `hh-firmware-update stage` to verify the
+uploaded image and its NAND readback. The `trial` and `confirm` subcommands
+schedule the one-boot test and keep a successfully started image.
+
+Uploads replace the root filesystem only. Use maintenance RAM for a
+bootstrap or kernel change. The current root keeps its boot name until
+confirmation. The bootstrap consumes the trial request before mounting
+the candidate. Confirmation changes both root names in one UBI operation
+and retains the previous root. The next successful staging operation can
+reuse that space. Root image hashes verify integrity. Install artifacts
+from a trusted build.
+
+Existing data stays on the shared UBIFS volume. Before mounting the
+trial root, the bootstrap removes only managed upper files that exactly
+match their current lower copies. The previous root still supplies these
+same files on rollback. If there are differing managed copies, use the
+maintenance update procedure.

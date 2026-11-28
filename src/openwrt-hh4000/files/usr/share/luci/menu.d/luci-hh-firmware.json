@@ -1,0 +1,15 @@
+{
+  "admin/system/hh_firmware": {
+    "title": "HH4000 Firmware",
+    "order": 69,
+    "action": {
+      "type": "view",
+      "path": "system/hh_firmware"
+    },
+    "depends": {
+      "acl": [
+        "luci-hh-firmware"
+      ]
+    }
+  }
+}

@@ -4,6 +4,11 @@ export PATH=/rescue:/bin:/sbin:/usr/bin:/usr/sbin
 BB=/rescue/busybox
 fail() {
  echo "HH_STORAGE_FAILED: $*"
+ if [ "${trial_boot:-0}" = 1 ]; then
+  echo HH_BOOT_TRIAL_ABORT
+  "$BB" sync
+  "$BB" reboot -f
+ fi
  echo 'Recovery shell; installed boot settings can be changed at U-Boot.'
  while :; do "$BB" sh -i; done
 }
@@ -35,16 +40,21 @@ if [ -r /root.squashfs ]; then
  "$BB" mount -t squashfs -o ro /dev/loop0 /rom || fail squashfs-RAM
 else
  echo HH_ROOT_SOURCE=NAND
- rootdev=''
- for n in /sys/class/mtd/mtd[0-9]*; do
-  [ -r "$n/name" ] || continue
-  if [ "$("$BB" cat "$n/name")" = owrt-root ]; then
-   index=${n##*mtd}; rootdev=/dev/mtdblock$index
-   [ -b "$rootdev" ] || "$BB" mknod "$rootdev" b 31 "$index"
-  fi
- done
- [ -n "$rootdev" ] || fail root-volume-missing
- "$BB" mount -t squashfs -o ro "$rootdev" /rom || fail squashfs-NAND
+ mount_root() {
+  local volume="$1" n index
+  for n in /sys/class/mtd/mtd[0-9]*; do
+   [ -r "$n/name" ] || continue
+   if [ "$("$BB" cat "$n/name")" = "$volume" ]; then
+    index=${n##*mtd}
+    rootdev=/dev/mtdblock$index
+    [ -b "$rootdev" ] || "$BB" mknod "$rootdev" b 31 "$index" || return 1
+    "$BB" mount -t squashfs -o ro "$rootdev" /rom
+    return
+   fi
+  done
+  return 1
+ }
+ mount_root owrt-root || fail squashfs-NAND
 fi
 if [ "$persist" = 1 ]; then
  [ "$("$BB" cat /sys/class/ubi/ubi0/mtd_num)" = 3 ] || fail main-UBI-mapping
@@ -74,6 +84,31 @@ if [ "$persist" = 1 ] && [ -e /overlay/.hh-factory-reset-v1 ]; then
  echo HH_FACTORY_RESET_BEGIN
  hh_reset_data_root /overlay || fail factory-reset-data
  echo HH_FACTORY_RESET_COMPLETE
+fi
+# Consume the trial request before mounting its root. Any reboot before
+# confirmation therefore selects owrt-root again.
+trial_dir=/overlay/.hh-firmware-update
+pending=$trial_dir/pending
+if [ "$persist" = 1 ] && [ ! -r /root.squashfs ] &&
+   "$BB" grep -q '^ubi2:owrt-data /overlay ubifs rw' /proc/mounts; then
+ printf '%s\n' HH4000-ROOT-1 >/tmp/hh-firmware-slot-abi
+ if [ ! -L "$trial_dir" ] && [ -f "$pending" ]; then
+  "$BB" rm -f "$pending" || fail consume-firmware-trial
+  "$BB" sync
+  if [ -r /rom/usr/libexec/hh-firmware-overlay ]; then
+   . /rom/usr/libexec/hh-firmware-overlay
+   if hh_check_platform_copies check && hh_check_platform_copies remove &&
+      "$BB" umount /rom; then
+    if mount_root owrt-root-next; then
+     trial_boot=1
+     printf '%s\n' "$rootdev" >/tmp/hh-firmware-trial
+     echo HH_BOOT_TRIAL=1
+    else
+     mount_root owrt-root || fail squashfs-NAND
+    fi
+   fi
+  fi
+ fi
 fi
 "$BB" mkdir -p /overlay/upper /overlay/work
 "$BB" mount -t overlay overlay -o lowerdir=/rom,upperdir=/overlay/upper,workdir=/overlay/work /newroot || fail overlay
