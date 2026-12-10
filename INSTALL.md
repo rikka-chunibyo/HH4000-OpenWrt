@@ -86,13 +86,12 @@ Use a trusted prebuilt template or build locally with the inputs below.
 | `firmware.hh4000` | Root-only upgrade for a router with the firmware trial bootstrap already installed. |
 | `manifest.json` / `SHA256SUMS` | Artifact integrity checks. |
 
-The complete prebuild contains vendor runtime code and is a private review
-artifact pending redistribution review. The repository supplies no
-public binary download for these images. If you have a trusted redacted prebuilt
-template, assemble a private copy on Linux with this repository's
-[image preparation tool](tools/prepare_hh4000_prebuilt.py). It uses your own
-`kernel_nvram.setting` and `scratchpad` extracted from your backup.
-Keep the resulting personalized images private.
+Download the three prebuilt templates, manifest and checksums from
+[GitHub Releases](https://github.com/rikka-chunibyo/HH4000-OpenWrt/releases).
+The templates include the vendor runtime used by this port. Prepare a
+private installable copy on Linux with the
+[image preparation tool](tools/prepare_hh4000_prebuilt.py) and two files
+from your own backup. Keep the resulting personalized images private.
 
 Both inputs come from the same FAST5689 you plan to install on.
 

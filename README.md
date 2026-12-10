@@ -12,6 +12,7 @@ with the 5689E remains unverified.
 To install OpenWrt on a compatible HH4000, start with the
 [installation and update guide](INSTALL.md). It follows the lab sequence from UART and backups through boot preparation,
 RAM validation, NAND installation and updates.
+The [prebuilt templates and firmware reference dumps](https://github.com/rikka-chunibyo/HH4000-OpenWrt/releases) are release assets.
 Agents can start with [the installation handoff](AGENTS.md). The
 [research index](docs/README.md) contains the dated hardware and test notes.
 
