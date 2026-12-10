@@ -53,6 +53,9 @@ def check(directory):
 def prepare(build,paths,output):
  build=Path(build).resolve();d=Path(output).absolute()
  if d.exists():raise ValueError('Output exists; choose a new directory')
+ manifest=build/'manifest.json'
+ if manifest.is_file() and json.loads(manifest.read_text()).get('requires_personalization'):
+  raise ValueError('Personalize the redacted template with inputs from your unit first')
  names=[safe(x.strip()) for x in Path(paths).read_text().splitlines() if x.strip() and not x.startswith('#')]
  if not names or len(set(names))!=len(names):raise ValueError('Empty or duplicate path list')
  d.mkdir(mode=0o700);m={'schema':1,'board':'FAST5689','abi':'4.1.52-5.02L.07','images':{},'managed':[]}

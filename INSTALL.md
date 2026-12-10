@@ -1,16 +1,23 @@
-# Installing and updating HH4000-OpenWrt
+# Install HH4000-OpenWrt on a prepared FAST5689
 
-This experimental port targets the Bell Home Hub 4000 **Sagemcom FAST5689
-(BCM6858)**. It uses OpenWrt 24.10.4 ARM64 userspace with the retained vendor
-Linux 4.1.52 kernel and board drivers. Check the model on your own unit before
-preparing any image.
+The tested board is the Bell Home Hub 4000 **Sagemcom FAST5689 (BCM6858)**.
+This port uses OpenWrt 24.10.4 ARM64 userspace with the matching vendor
+4.1.52 kernel and drivers. The FAST5689E (Giga Hub) requires its own
+compatibility and recovery testing.
 
-The public checkout supports building a candidate, testing it in RAM on a
-system that already boots compatible images, and updating an existing
-HH4000-OpenWrt installation. The stock Bell system has no supported first-time
-installation path in this checkout. If your unit is still stock, you can set
-up the console and prepare a private backup, but stop before writing flash.
-Use of the updater requires the HH4000-OpenWrt firmware/data partition layout.
+| Starting point | Supported route |
+| --- | --- |
+| Factory Bell firmware and boot chain | Record the exact model and firmware revision, set up UART, and preserve the unit's backup. The public project has no validated conversion installer for this starting point. |
+| Prepared FAST5689 with the project-compatible U-Boot, retained kernel and DTB, and the documented NAND layout | [First OpenWrt installation](#4-first-openwrt-installation-on-a-prepared-fast5689). |
+| HH4000-OpenWrt is already installed | [Update an existing installation](#5-update-an-existing-installation). |
+
+The lab conversion was done in stages. The development unit received a
+compatible boot environment, booted an OpenWrt RAM system over Ethernet
+TFTP, and wrote the OpenWrt system from Linux. A later maintenance boot
+established the separate firmware and writable data layout. The files in
+this guide assume that preparation is complete. See the
+[installation record](docs/30-installed-openwrt.md) and
+[separate storage layout](docs/32-separated-firmware-data.md).
 
 ## 1. Set up the serial console
 
@@ -64,12 +71,47 @@ the router directly from its normal power adapter.
 
 </details>
 
-## 2. Prepare local build inputs on Linux
+## 2. Obtain images for your own unit
 
-Keep a verified backup of your unit's original firmware, calibration and
-configuration on another machine. For an update, also keep the current
-OpenWrt configuration and a known-good RAM image off the router. Treat vendor
-files, calibration, credentials and complete built images as private.
+Keep a verified off-device backup of your firmware, calibration, board
+configuration and boot environment. Use the kernel and device tree from
+that unit's matching firmware. Keep the retained recovery image accessible
+throughout the installation.
+
+| File | Purpose |
+| --- | --- |
+| `root.squashfs` | Read-only OpenWrt userspace installed in `owrt-root`. |
+| `bootstrap.uImage` | Boot initramfs installed in `owrt-init`. It mounts the root and writable data volumes. |
+| `ramtest.uImage` | Maintenance initramfs with an embedded root for the pre-installation RAM test. |
+| `firmware.hh4000` | Root-only upgrade for a router with the firmware trial bootstrap already installed. |
+| `manifest.json` / `SHA256SUMS` | Artifact integrity checks. |
+
+The complete prebuild contains vendor runtime code and is a private review
+artifact pending redistribution review. The repository supplies no
+public binary download for these images. If you have a trusted redacted prebuilt
+template, assemble a private copy on Linux with this repository's
+[image preparation tool](tools/prepare_hh4000_prebuilt.py). It uses your own
+`kernel_nvram.setting` and `scratchpad` extracted from your backup.
+Keep the resulting personalized images private.
+
+Both inputs come from the same FAST5689 you plan to install on.
+
+| Private input | Where it came from in the original backup |
+| --- | --- |
+| `kernel_nvram.setting` | The `calib` UBI volume. |
+| `scratchpad` | `conf/scratchpad` in the stock `filesystem1` UBIFS volume. |
+
+    (cd /path/to/template && sha256sum -c SHA256SUMS)
+    python3 tools/prepare_hh4000_prebuilt.py personalize \
+      --template /path/to/template \
+      --calibration /path/to/your/kernel_nvram.setting \
+      --scratchpad /path/to/your/scratchpad \
+      --output work/my-candidate
+
+Run the Python command from the checkout root. The tool needs
+`cpio`, `mkimage`, `mksquashfs` and `unsquashfs` on Linux.
+
+### Build locally instead
 
 The repo supplies the platform source and assembly scripts. For a full
 candidate, prepare these inputs using the
@@ -98,30 +140,37 @@ at `work/wan-firewall/iptables-1.8.10.tar.xz`. Verify this SHA-256 from the [Ope
 Some inputs require a prepared local environment from the lab workflow.
 The public checkout alone cannot reconstruct that environment.
 
-## 3. Build and validate the candidate
-
-From the checkout root, choose a new output directory:
+To build the images from source and private inputs, choose a fresh output directory:
 
 ```sh
 python3 tools/build_openwrt_persistent.py --output work/my-candidate
+```
+
+The build or personalization step should produce all of the listed images
+and the manifest. A clean build leaves Wi-Fi disabled until configured.
+
+## 3. Validate the candidate in RAM
+
+From the checkout root, prepare the exact files you plan to install:
+
+```sh
 python3 tools/hh_firmware_update.py prepare \
   --build work/my-candidate \
   --managed-paths src/openwrt-hh4000/persistent/managed-platform-paths.txt \
-  --output work/my-update-stage
-python3 tools/hh_firmware_update.py check work/my-update-stage
+  --output work/hh-update-stage
+python3 tools/hh_firmware_update.py check work/hh-update-stage
+tar -czf work/hh-update-stage.tgz -C work hh-update-stage
 ```
 
-The build creates `root.squashfs`, `bootstrap.uImage`, `ramtest.uImage` and
-`manifest.json`. It recompiles the panel and reset daemons, includes
-SKIPLOG, and starts with Wi-Fi disabled until configured. The build and
-staging commands run on the build machine.
-
-With compatible and tested boot support, follow the
-[maintenance RAM boot instructions](docs/43-data-preserving-firmware-updates.md#boot-maintenance-ram)
-using the retained board kernel and device tree. Use `hh.persist=0` and
-verify `HH_SWITCH_ROOT=RAM` on UART and `RAM` in
-`/tmp/hh-storage-mode`. The test runs from an embedded SquashFS and a
-temporary overlay. Bootloader changes during the test should be temporary.
+Use the [maintenance RAM boot instructions](docs/43-data-preserving-firmware-updates.md#boot-maintenance-ram).
+For a prepared unit without an installed OS, use the Ethernet TFTP option
+with the matching retained kernel and DTB. UART carries commands and logs.
+Check the TFTP byte counts against the staged files. Use the verified board
+boot arguments from your backup with `hh.persist=0` and without
+`hh.repartition=1`. Keep the boot settings temporary. Confirm
+`HH_SWITCH_ROOT=RAM` on UART and `RAM` in `/tmp/hh-storage-mode`.
+The mounted `/rom` must come from `/dev/loop0`. The RAM configuration is
+temporary and the NAND data volume stays unmounted during the smoke test.
 
 Check wired LAN and LuCI at `192.168.1.1` with a directly connected client,
 then set a root password and configure the WAN before attaching upstream
@@ -130,9 +179,38 @@ credentials locally and check all intended radios and ports. If the panel
 is disabled, expect the boot greeting to clear once Linux initializes the
 panel.
 
-## 4. Update an existing installation
+## 4. First OpenWrt installation on a prepared FAST5689
 
-Use the [data-preserving procedure](docs/43-data-preserving-firmware-updates.md)
+1. Confirm the board can boot the retained kernel and DTB from NAND and has
+   a working UART recovery prompt. The saved boot configuration must
+   already select the project's persistent layout and the named OpenWrt
+   firmware volumes. Stop if the board uses the factory Bell layout.
+2. Match the firmware container (UBI 0 on MTD 3), the retained boot
+   container (UBI 1 on MTD 2), and the separate writable `owrt-data`
+   container (UBI 2 on MTD 4) against the
+   [storage layout](docs/32-separated-firmware-data.md). This procedure
+   requires existing `owrt-root`, `owrt-init`, `owrt-kernel` and `owrt-dtb`
+   volumes and an initialized `owrt-data` with its `upper` directory.
+   Provisioning blank NAND or changing the partition table is outside
+   this procedure.
+3. After the RAM smoke test, transfer the verified update stage into RAM
+   as described in the [preflight procedure](docs/43-data-preserving-firmware-updates.md#preflight-and-optional-installation).
+   Run `sh /tmp/hh-update-stage/update.sh --preflight`. Keep the verified
+   backup off-device. Proceed only after `HH_UPDATE_PREFLIGHT_OK` and a
+   check that the target names, hashes and volumes agree with your plan.
+4. With direct power and the maintenance console still connected, run
+   `sh /tmp/hh-update-stage/update.sh --install`. Wait for
+   `HH_UPDATE_READBACK_OK_DATA_PRESERVED` before rebooting normally.
+   The retained kernel and DTB should load the new bootstrap and root.
+5. Confirm `HH_SWITCH_ROOT=persistent` on the console and `persistent`
+   in `/tmp/hh-storage-mode`. Set your root password on the isolated
+   LAN and configure Ethernet WAN, Wi-Fi and LuCI. Test a reboot with
+   the TFTP server stopped. Keep the working RAM image and off-device
+   backups available for recovery.
+
+## 5. Update an existing installation
+
+If your installed bootstrap supports firmware trials, use [System ? HH4000 Firmware](docs/43-data-preserving-firmware-updates.md#root-image-uploads) for root-only uploads. For bootstrap changes or earlier builds, use the [data-preserving procedure](docs/43-data-preserving-firmware-updates.md)
 from the tested RAM image. Complete `--preflight`, copy its verified backups off the device, and run the install stage only
 after confirming the board, ABI, volume names and recovery route. The
 preflight backup is visible under /overlay/.hh-updates after normal boot.
