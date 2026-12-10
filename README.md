@@ -10,9 +10,8 @@ model. This port has been tested on the HH4000 FAST5689, and compatibility
 with the 5689E remains unverified.
 
 To install OpenWrt on a compatible HH4000, start with the
-[installation and update guide](INSTALL.md). It covers image preparation,
-RAM validation and the first install on a prepared FAST5689. A unit with
-its factory Bell boot chain still requires a separate preparation step.
+[installation and update guide](INSTALL.md). It follows the lab sequence from UART and backups through boot preparation,
+RAM validation, NAND installation and updates.
 Agents can start with [the installation handoff](AGENTS.md). The
 [research index](docs/README.md) contains the dated hardware and test notes.
 

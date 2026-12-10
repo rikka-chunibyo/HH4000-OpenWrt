@@ -1,25 +1,18 @@
-# Install HH4000-OpenWrt on a prepared FAST5689
+# Install HH4000-OpenWrt
 
 The tested board is the Bell Home Hub 4000 **Sagemcom FAST5689 (BCM6858)**.
 This port uses OpenWrt 24.10.4 ARM64 userspace with the matching vendor
 4.1.52 kernel and drivers. The FAST5689E (Giga Hub) requires its own
 compatibility and recovery testing.
 
-| Starting point | Supported route |
-| --- | --- |
-| Factory Bell firmware and boot chain | Record the exact model and firmware revision, set up UART, and preserve the unit's backup. The public project has no validated conversion installer for this starting point. |
-| Prepared FAST5689 with the project-compatible U-Boot, retained kernel and DTB, and the documented NAND layout | [First OpenWrt installation](#4-first-openwrt-installation-on-a-prepared-fast5689). |
-| HH4000-OpenWrt is already installed | [Update an existing installation](#5-update-an-existing-installation). |
+The development install started with UART and a verified backup. We
+prepared a compatible boot environment, booted OpenWrt in RAM over
+Ethernet TFTP, then installed from that RAM system. A later maintenance
+boot separated the firmware and writable data on NAND. The steps below
+follow that sequence. See the [installation record](docs/30-installed-openwrt.md)
+and the [final storage layout](docs/32-separated-firmware-data.md).
 
-The lab conversion was done in stages. The development unit received a
-compatible boot environment, booted an OpenWrt RAM system over Ethernet
-TFTP, and wrote the OpenWrt system from Linux. A later maintenance boot
-established the separate firmware and writable data layout. The files in
-this guide assume that preparation is complete. See the
-[installation record](docs/30-installed-openwrt.md) and
-[separate storage layout](docs/32-separated-firmware-data.md).
-
-## 1. Set up the serial console
+## 1. Connect UART and back up the router
 
 Use a **3.3 V TTL UART** adapter at **115200 baud, 8 data bits, no parity,
 1 stop bit (8N1), no flow control**. The
@@ -71,12 +64,19 @@ the router directly from its normal power adapter.
 
 </details>
 
-## 2. Obtain images for your own unit
+Before writing flash, keep a verified off-device backup of your firmware,
+calibration, board configuration and boot environment. Save the matching
+kernel and device tree and verify access to the serial recovery prompt.
 
-Keep a verified off-device backup of your firmware, calibration, board
-configuration and boot environment. Use the kernel and device tree from
-that unit's matching firmware. Keep the retained recovery image accessible
-throughout the installation.
+## 2. Prepare the boot environment and images
+
+The development FAST5689 used a modified secondary boot stage and
+U-Boot, with the matching board kernel and device tree retained. Verify
+that you can reach the U-Boot console and load that kernel and device
+tree before using the NAND installer. Keep the target's own board,
+calibration and recovery files.
+
+Use a trusted prebuilt template or build locally with the inputs below.
 
 | File | Purpose |
 | --- | --- |
@@ -149,7 +149,7 @@ python3 tools/build_openwrt_persistent.py --output work/my-candidate
 The build or personalization step should produce all of the listed images
 and the manifest. A clean build leaves Wi-Fi disabled until configured.
 
-## 3. Validate the candidate in RAM
+## 3. Boot OpenWrt into RAM over Ethernet
 
 From the checkout root, prepare the exact files you plan to install:
 
@@ -179,20 +179,19 @@ credentials locally and check all intended radios and ports. If the panel
 is disabled, expect the boot greeting to clear once Linux initializes the
 panel.
 
-## 4. First OpenWrt installation on a prepared FAST5689
+## 4. Install OpenWrt to NAND
 
 1. Confirm the board can boot the retained kernel and DTB from NAND and has
    a working UART recovery prompt. The saved boot configuration must
    already select the project's persistent layout and the named OpenWrt
-   firmware volumes. Stop if the board uses the factory Bell layout.
+   firmware volumes.
 2. Match the firmware container (UBI 0 on MTD 3), the retained boot
    container (UBI 1 on MTD 2), and the separate writable `owrt-data`
    container (UBI 2 on MTD 4) against the
    [storage layout](docs/32-separated-firmware-data.md). This procedure
    requires existing `owrt-root`, `owrt-init`, `owrt-kernel` and `owrt-dtb`
    volumes and an initialized `owrt-data` with its `upper` directory.
-   Provisioning blank NAND or changing the partition table is outside
-   this procedure.
+   The lab preparation and final partition layout are described in the linked notes.
 3. After the RAM smoke test, transfer the verified update stage into RAM
    as described in the [preflight procedure](docs/43-data-preserving-firmware-updates.md#preflight-and-optional-installation).
    Run `sh /tmp/hh-update-stage/update.sh --preflight`. Keep the verified
@@ -210,7 +209,12 @@ panel.
 
 ## 5. Update an existing installation
 
-If your installed bootstrap supports firmware trials, use [System ? HH4000 Firmware](docs/43-data-preserving-firmware-updates.md#root-image-uploads) for root-only uploads. For bootstrap changes or earlier builds, use the [data-preserving procedure](docs/43-data-preserving-firmware-updates.md)
+The prebuilt template supplies the three initial-install images.
+Personalization also generates `firmware.hh4000`, a LuCI update file
+containing the same personalized root filesystem with an HH4000 header.
+Use it under [System ? HH4000 Firmware](docs/43-data-preserving-firmware-updates.md#root-image-uploads)
+after installing the firmware-trial bootstrap. For bootstrap changes
+or earlier builds, use the [data-preserving procedure](docs/43-data-preserving-firmware-updates.md)
 from the tested RAM image. Complete `--preflight`, copy its verified backups off the device, and run the install stage only
 after confirming the board, ABI, volume names and recovery route. The
 preflight backup is visible under /overlay/.hh-updates after normal boot.
